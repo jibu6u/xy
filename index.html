@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>VR Stereo Illusion Experiment</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body { margin:0; overflow:hidden; background:#000; font-family:sans-serif; }
+    #ui {
+      position:fixed; top:12px; left:12px; z-index:10;
+      background:rgba(20,20,20,0.85); padding:12px; border-radius:12px;
+      color:#fff; font-size:14px; width:340px;
+    }
+    .row { display:flex; align-items:center; margin:6px 0; gap:8px; }
+    label { flex:1; }
+    input[type=color] { width:40px; height:28px; padding:0; border:none; }
+    input[type=range] { flex:2; }
+    button { padding:6px 10px; border:none; border-radius:8px; cursor:pointer; }
+    button.ghost { background:#444; color:#ccc; }
+    button.active { background:#2a9d8f; color:#fff; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h3>VR Stereo Illusion</h3>
+
+    <div class="row">
+      <label>좌안 색상:</label><input id="leftColor" type="color" value="#ff0000">
+    </div>
+    <div class="row">
+      <label>우안 색상:</label><input id="rightColor" type="color" value="#0000ff">
+    </div>
+
+    <div class="row">
+      <button id="illusionBtn" class="ghost">착시 모드: OFF</button>
+    </div>
+
+    <div class="row">
+      <label>주파수 차이 (Hz)</label>
+      <input id="freqDiff" type="range" min="0" max="5" step="0.1" value="1">
+    </div>
+    <div class="row">
+      <label>위상 차이 (rad)</label>
+      <input id="phaseDiff" type="range" min="0" max="3.14" step="0.1" value="0.5">
+    </div>
+    <div class="row">
+      <label>Offset X</label>
+      <input id="offsetX" type="range" min="-0.5" max="0.5" step="0.05" value="0.2">
+    </div>
+    <div class="row">
+      <label>Offset Y</label>
+      <input id="offsetY" type="range" min="-0.5" max="0.5" step="0.05" value="0.0">
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+    import { VRButton } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth/window.innerHeight, 0.1, 100);
+    camera.position.set(0,1.6,3);
+
+    const renderer = new THREE.WebGLRenderer({antialias:true});
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.xr.enabled = true;
+    document.body.appendChild(renderer.domElement);
+    document.body.appendChild(VRButton.createButton(renderer));
+
+    const light = new THREE.HemisphereLight(0xffffff, 0x222233, 1);
+    scene.add(light);
+
+    const group = new THREE.Group();
+    scene.add(group);
+
+    const geo = new THREE.BoxGeometry(0.4,0.4,0.4);
+    const COUNT = 20;
+    for (let i=0;i<COUNT;i++){
+      const mat = new THREE.MeshStandardMaterial({color:0xffffff, wireframe:true});
+      const cube = new THREE.Mesh(geo, mat);
+      resetCube(cube,true);
+      group.add(cube);
+    }
+
+    function resetCube(cube, randomZ=false){
+      cube.position.set((Math.random()-0.5)*6.0, (Math.random()-0.5)*2.0+1.3, randomZ? (Math.random()*-8-2) : -8);
+      cube.userData.speed = 0.015 + Math.random()*0.02;
+      cube.rotation.set(Math.random()*Math.PI, Math.random()*Math.PI, 0);
+    }
+
+    // UI elements
+    const illusionBtn = document.getElementById("illusionBtn");
+    const leftColorEl = document.getElementById("leftColor");
+    const rightColorEl = document.getElementById("rightColor");
+    const freqDiffEl = document.getElementById("freqDiff");
+    const phaseDiffEl = document.getElementById("phaseDiff");
+    const offsetXEl = document.getElementById("offsetX");
+    const offsetYEl = document.getElementById("offsetY");
+
+    let illusionMode = false;
+    illusionBtn.onclick = () => {
+      illusionMode = !illusionMode;
+      illusionBtn.textContent = "착시 모드: " + (illusionMode ? "ON" : "OFF");
+      illusionBtn.className = illusionMode ? "active" : "ghost";
+    };
+
+    function getEyeColor(isLeft){
+      return new THREE.Color(isLeft ? leftColorEl.value : rightColorEl.value);
+    }
+
+    // Assign color & illusion effect per-eye
+    group.traverse(obj=>{
+      if(!obj.isMesh) return;
+      obj.onBeforeRender = (renderer, scn, cam, geo, mat)=>{
+        const xrCam = renderer.xr.getCamera();
+        if(xrCam && xrCam.isArrayCamera && xrCam.cameras.length>=2){
+          const isLeftEye = (cam === xrCam.cameras[0]);
+          const now = performance.now()/1000;
+
+          if(illusionMode){
+            // 착시 모드: 좌안 색상을 양쪽에 동일 적용
+            const col = getEyeColor(true);
+            mat.color.copy(col);
+
+            // 흔들림 (B+C 혼합)
+            const fBase = 1.5;
+            const fL = fBase;
+            const fR = fBase + parseFloat(freqDiffEl.value);
+            const φL = 0;
+            const φR = parseFloat(phaseDiffEl.value);
+            const Δx = parseFloat(offsetXEl.value);
+            const Δy = parseFloat(offsetYEl.value);
+
+            if(isLeftEye){
+              obj.position.x += Math.sin(2*Math.PI*fL*now + φL)*0.2;
+              obj.position.y += Math.cos(2*Math.PI*fL*now + φL)*0.2;
+            } else {
+              obj.position.x += Math.sin(2*Math.PI*fR*now + φR)*0.2 + Δx;
+              obj.position.y += Math.cos(2*Math.PI*fR*now + φR)*0.2 + Δy;
+            }
+          } else {
+            // Normal 모드: 좌/우 팔레트 색상
+            const col = getEyeColor(isLeftEye);
+            mat.color.copy(col);
+          }
+        }
+      };
+    });
+
+    renderer.setAnimationLoop(()=>{
+      group.children.forEach(c=>{
+        c.rotation.x += 0.01;
+        c.rotation.y += 0.012;
+        c.position.z += c.userData.speed;
+        if(c.position.z>1) resetCube(c);
+      });
+      renderer.render(scene,camera);
+    });
+
+    window.addEventListener('resize',()=>{
+      camera.aspect = window.innerWidth/window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth,window.innerHeight);
+    });
+  </script>
+</body>
+</html>
